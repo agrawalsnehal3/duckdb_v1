@@ -1,0 +1,189 @@
+# name: test/sql/types/list/list_stats.test
+# description: Test stats propagation for lists
+# group: [list]
+
+# list stats
+query II
+SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)
+----
+3	4
+
+query I
+SELECT [3, 4]
+----
+[3, 4]
+
+query II
+SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)
+----
+true	false
+
+query I
+SELECT NULL::INT[]
+----
+NULL
+
+statement ok
+SELECT STATS(['hello', 'world'])
+
+statement ok
+SELECT STATS([interval 1 year, interval 2 year])
+
+query I
+SELECT ['hello', 'world']
+----
+[hello, world]
+
+query I
+SELECT [interval 1 year, interval 2 year]
+----
+[1 year, 2 years]
+
+statement ok
+CREATE TABLE integers(i integer)
+
+statement ok
+insert into integers values (3), (4);
+
+query IIII
+SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)
+----
+3	4	false	false
+
+query I
+SELECT [i] FROM integers
+----
+[3]
+[4]
+
+statement ok
+insert into integers values (NULL);
+
+query IIII
+SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)
+----
+3	4	true	false
+
+query I
+SELECT [i] FROM integers
+----
+[3]
+[4]
+[NULL]
+
+statement ok
+CREATE TABLE lists AS SELECT [3, 4] l
+
+# list_extract always propagates a null
+query III
+SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)
+----
+3	4	true
+
+query I
+SELECT l[1] FROM lists
+----
+3
+
+# empty list
+statement ok
+INSERT INTO lists VALUES ([])
+
+query III
+SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)
+----
+3	4	true
+
+query I
+SELECT l[1] FROM lists
+----
+3
+NULL
+
+# null list
+statement ok
+INSERT INTO lists VALUES (NULL)
+
+query III
+SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)
+----
+3	4	true
+
+query I
+SELECT l[1] FROM lists
+----
+3
+NULL
+NULL
+
+# null IN list
+
+statement ok
+INSERT INTO lists VALUES ([NULL])
+
+query III
+SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)
+----
+3	4	true
+
+query I
+SELECT l[1] FROM lists
+----
+3
+NULL
+NULL
+NULL
+
+# every physical type keeps the bounds of a constant list
+query III
+SELECT t, s.child_stats.min::VARCHAR, s.child_stats.max::VARCHAR FROM (
+	SELECT 'bool' t, STATS([true, false]) s
+	UNION ALL SELECT 'tinyint', STATS([1::TINYINT, -5::TINYINT])
+	UNION ALL SELECT 'smallint', STATS([1::SMALLINT, -500::SMALLINT])
+	UNION ALL SELECT 'bigint', STATS([1::BIGINT, -5000000000::BIGINT])
+	UNION ALL SELECT 'utinyint', STATS([1::UTINYINT, 200::UTINYINT])
+	UNION ALL SELECT 'usmallint', STATS([1::USMALLINT, 60000::USMALLINT])
+	UNION ALL SELECT 'uinteger', STATS([1::UINTEGER, 4000000000::UINTEGER])
+	UNION ALL SELECT 'ubigint', STATS([18446744073709551615::UBIGINT, 7::UBIGINT])
+	UNION ALL SELECT 'hugeint', STATS([170141183460469231731687303715884105727::HUGEINT, -1::HUGEINT])
+	UNION ALL SELECT 'uhugeint', STATS([340282366920938463463374607431768211455::UHUGEINT, 7::UHUGEINT])
+	UNION ALL SELECT 'decimal(4,1)', STATS([1.5::DECIMAL(4,1), -99.9::DECIMAL(4,1)])
+	UNION ALL SELECT 'float', STATS([1.5::FLOAT, -2.5::FLOAT])
+	UNION ALL SELECT 'interval', STATS([INTERVAL 1 MONTH, INTERVAL 31 DAY, INTERVAL 1 DAY])
+) ORDER BY t
+----
+bigint	-5000000000	1
+bool	false	true
+decimal(4,1)	-99.9	1.5
+float	-2.5	1.5
+hugeint	-1	170141183460469231731687303715884105727
+interval	1 day	31 days
+smallint	-500	1
+tinyint	-5	1
+ubigint	7	18446744073709551615
+uhugeint	7	340282366920938463463374607431768211455
+uinteger	1	4000000000
+usmallint	1	60000
+utinyint	1	200
+
+# mixed zeros in a flat list give min -0.0 and max 0.0 in either order, also in fixed-size arrays
+query II
+SELECT signbit(s.child_stats.min::DOUBLE), signbit(s.child_stats.max::DOUBLE) FROM (SELECT STATS([0.0::DOUBLE, -0.0::DOUBLE]) s)
+----
+true	false
+
+query II
+SELECT signbit(s.child_stats.min::DOUBLE), signbit(s.child_stats.max::DOUBLE) FROM (SELECT STATS([-0.0::DOUBLE, 0.0::DOUBLE]) s)
+----
+true	false
+
+query II
+SELECT signbit(s.child_stats.min::DOUBLE), signbit(s.child_stats.max::DOUBLE) FROM (SELECT STATS([0.0::DOUBLE, -0.0::DOUBLE]::DOUBLE[2]) s)
+----
+true	false
+
+# the bounds of a single NaN keep its sign
+query II
+SELECT signbit(s.child_stats.min::DOUBLE), signbit(s.child_stats.max::DOUBLE) FROM (SELECT STATS([-('NaN'::DOUBLE)]) s)
+----
+true	true

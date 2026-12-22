@@ -1,0 +1,91 @@
+# name: test/sql/optimizer/nested_null_segment_pruning.test
+# description: Segment pruning for direct NULL checks on nested and geometry columns
+# group: [optimizer]
+
+require json
+
+require no_force_storage
+
+require vector_size 2048
+
+statement ok
+CREATE TABLE nested_nulls AS
+SELECT CASE WHEN i >= 99999 THEN NULL ELSE {'v': i} END AS s,
+       CASE WHEN i >= 99999 THEN NULL ELSE [i] END AS l
+FROM range(100000) t(i)
+
+statement ok
+CREATE TABLE array_nulls AS
+SELECT [i, i, i]::INTEGER[3] AS a
+FROM range(99999) t(i)
+
+statement ok
+INSERT INTO array_nulls VALUES (NULL)
+
+query II
+SELECT (SELECT count(*) FROM nested_nulls WHERE l IS NULL),
+       (SELECT count(*) FROM array_nulls WHERE a IS NULL)
+----
+1	1
+
+statement ok
+SET enable_profiling = 'json'
+
+statement ok
+SET profiling_output = '{TEST_DIR}/nested_null_profile.json'
+
+statement ok
+SET tracked_metrics = ['query.total_rows_scanned']
+
+query I
+SELECT count(*) FROM nested_nulls WHERE s IS NULL
+----
+1
+
+statement ok
+PRAGMA disable_profiling
+
+# Last validity segment is 54944 rows. A full scan is 100000.
+query I
+SELECT query.total_rows_scanned
+FROM '{TEST_DIR}/nested_null_profile.json'
+----
+54944
+
+# Put all-NULL validity segments and a non-NULL tail in the same shredded geometry row group.
+statement ok
+ATTACH '{TEST_DIR}/geo_validity_segments.db' AS geo_db (ROW_GROUP_SIZE 262144, BLOCK_SIZE 16384, STORAGE_VERSION 'v1.5.0')
+
+statement ok
+SET geometry_minimum_shredding_size = 0
+
+statement ok
+SET force_compression = 'uncompressed'
+
+statement ok
+CREATE TABLE geo_db.geoms AS
+SELECT (CASE WHEN i >= 131072 THEN 'MULTIPOINT (1 2, 3 4)' END)::GEOMETRY('OGC:CRS84') AS g
+FROM range(135168) r(i)
+
+statement ok
+CHECKPOINT geo_db
+
+statement ok
+SET enable_profiling = 'json'
+
+statement ok
+SET profiling_output = '{TEST_DIR}/geo_validity_profile.json'
+
+query I
+SELECT count(*) FROM geo_db.geoms WHERE g IS NOT NULL
+----
+4096
+
+statement ok
+PRAGMA disable_profiling
+
+query I
+SELECT query.total_rows_scanned BETWEEN 1 AND 135167
+FROM '{TEST_DIR}/geo_validity_profile.json'
+----
+true

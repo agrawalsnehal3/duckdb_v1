@@ -1,0 +1,38 @@
+diff --git a/third_party/httplib/httplib.hpp b/third_party/httplib/httplib.hpp
+index 6c945eae8a2d..b035270a4894 100644
+--- a/third_party/httplib/httplib.hpp
++++ b/third_party/httplib/httplib.hpp
+@@ -11,6 +11,12 @@
+ #define CPPHTTPLIB_VERSION "0.71.0"
+ #define CPPHTTPLIB_VERSION_NUM "0x004700"
+ 
++#include "duckdb/common/helper.hpp"
++#include "duckdb/common/mutex.hpp"
++#include "duckdb/common/re2_regex.hpp"
++#include "duckdb/common/string.hpp"
++#include "duckdb/original/std/memory.hpp"
++
+ #ifdef _WIN32
+ #if defined(_WIN32_WINNT) && _WIN32_WINNT < 0x0A00
+ #error                                                                         \
+@@ -29,6 +35,12 @@
+ /*
+  * Configuration
+  */
++
++#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
++#define CPPHTTPLIB_NAMESPACE duckdb_httplib_openssl
++#else
++#define CPPHTTPLIB_NAMESPACE duckdb_httplib
++#endif
+ 
+ #ifndef CPPHTTPLIB_KEEPALIVE_TIMEOUT_SECOND
+ #define CPPHTTPLIB_KEEPALIVE_TIMEOUT_SECOND 5
+@@ -1466,6 +1478,7 @@
+ using Params =
+     detail::insertion_ordered_multimap<std::string, std::equal_to<std::string>>;
+ using Match = duckdb_re2::Match;
++using Regex = duckdb_re2::Regex;
+ 
+ // Bytes of the request and response bodies as they cross the wire (before
+ // decompression). A total is 0 when it is not known.

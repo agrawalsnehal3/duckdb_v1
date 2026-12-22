@@ -1,0 +1,48 @@
+# name: test/sql/collate/collate_ordered_aggregate.test
+# description: Test collation for ordered aggregates
+# group: [collate]
+
+statement ok
+create table tbl(id int, val varchar);
+
+statement ok
+insert into tbl values (0, 'a'), (1, 'B');
+
+query I
+select list(id order by val collate nocase) from tbl;
+----
+[0, 1]
+
+statement ok
+CREATE TABLE nocase_tbl(s VARCHAR COLLATE nocase);
+
+statement ok
+INSERT INTO nocase_tbl VALUES ('b'), ('B'), ('a'), ('A');
+
+query I
+SELECT list(s ORDER BY s COLLATE "binary") FROM nocase_tbl;
+----
+[A, B, a, b]
+
+query I
+SELECT list(s COLLATE nocase ORDER BY s) FROM (VALUES ('b'), ('B'), ('a'), ('A')) t(s);
+----
+[A, B, a, b]
+
+statement ok
+SET default_collation = 'nocase';
+
+query I
+SELECT list(s ORDER BY s COLLATE "binary") FROM (VALUES ('b'), ('B'), ('a'), ('A')) t(s);
+----
+[A, B, a, b]
+
+query I
+SELECT list({'a': s} ORDER BY {'a': s COLLATE "binary"}) FROM (VALUES ('b'), ('B'), ('a'), ('A')) t(s);
+----
+[{'a': A}, {'a': B}, {'a': a}, {'a': b}]
+
+query I
+SELECT list([s] ORDER BY [s COLLATE "binary"]) FROM (VALUES ('b'), ('B'), ('a'), ('A')) t(s);
+----
+[[A], [B], [a], [b]]

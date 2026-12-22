@@ -1,0 +1,67 @@
+# name: test/sql/binder/integer_literal_binding.test
+# description: Test integer literal binding
+# group: [binder]
+
+# integer literal binding for arithmetic
+foreach type UTINYINT USMALLINT UINTEGER UBIGINT TINYINT SMALLINT INTEGER BIGINT
+
+query I
+SELECT typeof(100::{type} + 1) == '{type}';
+----
+true
+
+
+query I
+SELECT typeof(100 + 1::{type}) == '{type}';
+----
+true
+
+endloop
+
+# integer literals out of range for type
+query I
+SELECT typeof(1::TINYINT + 100);
+----
+TINYINT
+
+query I
+SELECT typeof(1::TINYINT + 10000);
+----
+INTEGER
+
+# integer literals with decimals
+query I
+SELECT typeof(1.05 + 1)
+----
+DECIMAL(13,2)
+
+query I
+SELECT typeof(1 + 1);
+----
+INTEGER
+
+# integer literals at the bounds of the type
+query IIII
+SELECT typeof(1::TINYINT + 127), typeof(1::TINYINT + 128), typeof(1::TINYINT + -128), typeof(1::TINYINT + -129);
+----
+TINYINT	INTEGER	TINYINT	INTEGER
+
+query IIII
+SELECT typeof(1::UTINYINT + 255), typeof(1::UTINYINT + -1), typeof(1::UBIGINT + 18446744073709551615), typeof(1::UBIGINT + -1);
+----
+UTINYINT	INTEGER	UBIGINT	HUGEINT
+
+query III
+SELECT typeof(1::UINTEGER + 4294967295), typeof(1::UINTEGER + 4294967296), typeof(1::UBIGINT + 18446744073709551616);
+----
+UINTEGER	BIGINT	HUGEINT
+
+query II
+SELECT typeof(1::UHUGEINT + 170141183460469231731687303715884105727), typeof(1::UHUGEINT + -1);
+----
+UHUGEINT	DOUBLE
+
+query III
+SELECT typeof(1::BIGINT + 9223372036854775808), typeof(1::BIGINT + -9223372036854775809), typeof(1::HUGEINT + 170141183460469231731687303715884105728);
+----
+HUGEINT	HUGEINT	DOUBLE
